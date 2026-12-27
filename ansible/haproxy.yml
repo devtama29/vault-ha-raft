@@ -1,4 +1,5 @@
 # Installs HAProxy and forwards HTTPS to the active Vault node.
+# Gets a Let's Encrypt certificate for the name in group_vars/haproxy.yml.
 # Run site.yml first: this needs a working Vault cluster.
 #   ansible-playbook haproxy.yml
 - name: Install and configure HAProxy

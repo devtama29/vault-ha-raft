@@ -1,0 +1,2 @@
+# Public name of Vault. Its DNS record must point to vault-haproxy's public IP.
+haproxy_domain: vault.pisckitama.my.id

@@ -11,27 +11,35 @@ defaults
   timeout client 90s
   timeout server 90s
 
-# Plain HTTP is only used to send people to HTTPS.
+# HTTP sends people to HTTPS, except for Let's Encrypt's check, which needs HTTP.
 frontend http
   mode http
   option httplog
   bind :80
-  http-request redirect scheme https code 301
+  acl letsencrypt path_beg /.well-known/acme-challenge/
+  http-request redirect scheme https code 301 unless letsencrypt
+  use_backend certbot if letsencrypt
 
-# HTTPS is passed through untouched: Vault itself answers with its certificate.
+# HAProxy answers with the Let's Encrypt certificate, then opens a second
+# encrypted connection to Vault.
 frontend https
-  mode tcp
-  option tcplog
-  bind :443
+  mode http
+  option httplog
+  bind :443 ssl crt /etc/haproxy/certs/vault.pem alpn h2,http/1.1
   default_backend vault
+
+# certbot only listens while it's getting or renewing the certificate.
+backend certbot
+  mode http
+  server certbot 127.0.0.1:8888
 
 # Only the active Vault node answers the health check with 200, so all traffic
 # goes to it. Standby nodes answer 429 and are shown as DOWN, which is normal.
 backend vault
-  mode tcp
+  mode http
   option httpchk GET /v1/sys/health
   http-check expect status 200
-  default-server check check-ssl verify required ca-file /etc/haproxy/vault-ca.crt inter 2s fall 2 rise 1 on-marked-down shutdown-sessions
+  default-server ssl verify required ca-file /etc/haproxy/vault-ca.crt check inter 2s fall 2 rise 1 on-marked-down shutdown-sessions
 {% for host in groups['vault'] %}
   server {{ host }} {{ hostvars[host]['ansible_host'] }}:8200 verifyhost {{ hostvars[host]['vault_fqdn'] }}
 {% endfor %}

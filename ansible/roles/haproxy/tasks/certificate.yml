@@ -1,0 +1,30 @@
+# HAProxy forwards Let's Encrypt's check on port 80 to certbot on 127.0.0.1:8888.
+# certbot remembers these options, and its systemd timer renews the certificate.
+- name: Get the Let's Encrypt certificate
+  ansible.builtin.command:
+    argv:
+      - certbot
+      - certonly
+      - --non-interactive
+      - --agree-tos
+      - --register-unsafely-without-email
+      - --standalone
+      - --http-01-address=127.0.0.1
+      - --http-01-port=8888
+      - --cert-name=vault
+      - "--domain={{ haproxy_domain }}"
+      - --deploy-hook=/usr/local/sbin/haproxy-cert.sh
+    creates: /etc/letsencrypt/live/vault/fullchain.pem
+
+- name: Make sure HAProxy uses the newest certificate
+  ansible.builtin.command: /usr/local/sbin/haproxy-cert.sh
+  environment:
+    RENEWED_LINEAGE: /etc/letsencrypt/live/vault
+  register: haproxy_certificate
+  changed_when: "'certificate updated' in haproxy_certificate.stdout"
+
+- name: Make sure automatic renewal is on
+  ansible.builtin.systemd_service:
+    name: certbot.timer
+    state: started
+    enabled: true

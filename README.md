@@ -47,7 +47,7 @@ How to read it:
 - **You enter through `jumphost`.** The Vault, database and app VMs have no public IP.
 - **The three Vault nodes copy their data to each other** (Raft). One is active and the others stand by. The cluster keeps working if one node fails.
 - **`10.10.20.100` always points to the active Vault node.** keepalived moves it when the active node changes. The diagram shows `vault-01` as active, but it can be any of the three.
-- **HAProxy forwards HTTPS (443) to port 8200 on the active Vault node.** It checks all three nodes itself, so it doesn't use the shared IP. HTTP (80) only redirects to HTTPS. Vault answers with its own certificate, because Let's Encrypt isn't set up yet.
+- **HAProxy forwards HTTPS (443) to port 8200 on the active Vault node.** It checks all three nodes itself, so it doesn't use the shared IP. It answers with a Let's Encrypt certificate, then uses a second encrypted connection to Vault. HTTP (80) redirects to HTTPS and is also used to renew the certificate.
 
 ### Virtual machines
 
@@ -81,6 +81,7 @@ The username is `civo` on every VM. Civo generates the passwords and chooses the
 └── ansible/
     ├── inventory.ini           The IP of each server
     ├── group_vars/vault.yml    Vault settings: version, domain, shared IP
+    ├── group_vars/haproxy.yml  The public domain name
     ├── site.yml                Playbook: builds the Vault cluster
     ├── haproxy.yml             Playbook: sets up HAProxy in front of Vault
     └── roles/                  The steps the playbooks run
@@ -201,7 +202,7 @@ Build the Vault cluster:
 ansible-playbook site.yml
 ```
 
-Then set up HAProxy, which needs the working Vault cluster:
+Then set up HAProxy and its Let's Encrypt certificate. This needs the working Vault cluster. First, point the DNS record of the name in `ansible/group_vars/haproxy.yml` to the public IP of `vault-haproxy`. By running this playbook you accept the [Let's Encrypt terms](https://letsencrypt.org/repository/):
 
 ```bash
 ansible-playbook haproxy.yml
@@ -237,13 +238,19 @@ ssh -F ssh/config -L 8200:10.10.20.100:8200 jumphost
 
 Then open <https://localhost:8200>. The browser warns about the certificate because it doesn't know this lab's private CA.
 
-To check Vault through HAProxy, run this from your Mac with the public IP of `vault-haproxy`:
+To check Vault through HAProxy, run this from your Mac:
 
 ```bash
-curl -k https://HAPROXY_PUBLIC_IP/v1/sys/health
+curl https://vault.pisckitama.my.id/v1/sys/health
 ```
 
-`"sealed":false` and `"standby":false` mean HAProxy reached the active node. `-k` skips the certificate check, so use it only for this test and never send a token with it.
+`"sealed":false` and `"standby":false` mean HAProxy reached the active node. You can also open <https://vault.pisckitama.my.id> in a browser.
+
+The certificate renews by itself. To test the renewal, run this on `vault-haproxy`:
+
+```bash
+sudo certbot renew --dry-run
+```
 
 ## Everyday tasks
 
@@ -290,12 +297,13 @@ terraform destroy
 | `region_feature_not_supported` | Something isn't available in JKT1, such as choosing a VM's private IP |
 | `already has Vault data that this playbook did not create` | A safety stop that protects an existing Vault. Use new VMs |
 | `Your cryptography version does not support SECP256R1` | The jumphost's `community.crypto` add-on is too old. Update it as shown in [step 3](#3-prepare-the-jumphost), then run the playbook again |
+| certbot says `failed to authenticate some domains` | The DNS record doesn't point to the current public IP of `vault-haproxy`, or port 80 is closed. Let's Encrypt allows only 5 failures per hour, so fix it before trying again |
 | Your editor shows an error but `terraform validate` succeeds | The editor's information is old. Reload its window |
 | The init script didn't run | It only runs when a VM is first created |
 
 ## Security notes
 
-- **HAProxy makes the Vault login page public.** Limit HTTPS to your own IP with `https_allowed_cidrs` in `terraform.tfvars`, the same way as SSH below.
+- **HAProxy makes the Vault login page public.** Limit HTTPS to your own IP with `https_allowed_cidrs` in `terraform.tfvars`, the same way as SSH below. Leave HTTP (80) open to everyone, because Let's Encrypt needs it for renewals.
 
 - **SSH (22) is open to the whole internet.** Limit it to your own IP in `terraform.tfvars`:
 

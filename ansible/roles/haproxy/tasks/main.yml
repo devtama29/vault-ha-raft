@@ -1,6 +1,10 @@
-- name: Install HAProxy
+- name: Install HAProxy and certbot
   ansible.builtin.apt:
-    name: haproxy
+    name:
+      - certbot
+      - curl
+      - haproxy
+      - openssl
     update_cache: true
     cache_valid_time: 3600
 
@@ -10,6 +14,29 @@
     dest: /etc/haproxy/vault-ca.crt
     mode: "0644"
   notify: Reload HAProxy
+
+- name: Create the certificate directory
+  ansible.builtin.file:
+    path: /etc/haproxy/certs
+    state: directory
+    mode: "0700"
+
+# HAProxy can't open port 443 without a certificate, and Let's Encrypt needs
+# HAProxy running first. This self-signed one is replaced a few steps later.
+- name: Create a temporary certificate for the first start
+  ansible.builtin.shell:
+    cmd: >-
+      umask 077 && openssl req -x509 -newkey rsa:2048 -nodes -days 7
+      -subj "/CN={{ haproxy_domain }}" -keyout temp.key -out temp.crt
+      && cat temp.crt temp.key > vault.pem && rm temp.crt temp.key
+    chdir: /etc/haproxy/certs
+    creates: /etc/haproxy/certs/vault.pem
+
+- name: Install the script that updates the certificate
+  ansible.builtin.copy:
+    src: haproxy-cert.sh
+    dest: /usr/local/sbin/haproxy-cert.sh
+    mode: "0755"
 
 - name: Write the HAProxy configuration
   ansible.builtin.template:
@@ -38,11 +65,21 @@
 - name: Apply configuration changes now
   ansible.builtin.meta: flush_handlers
 
-- name: Reach Vault through HAProxy, checking its certificate
-  ansible.builtin.uri:
-    url: https://127.0.0.1/v1/sys/health
-    ca_path: /etc/haproxy/vault-ca.crt
+- name: Set up the Let's Encrypt certificate
+  ansible.builtin.import_tasks: certificate.yml
+
+# curl uses the system's trusted CAs here, so a temporary certificate would fail.
+- name: Reach Vault through HAProxy, checking its public certificate
+  ansible.builtin.command:
+    argv:
+      - curl
+      - --fail
+      - --silent
+      - --show-error
+      - "--resolve={{ haproxy_domain }}:443:127.0.0.1"
+      - "https://{{ haproxy_domain }}/v1/sys/health"
   register: haproxy_vault_health
-  until: haproxy_vault_health.status == 200
+  until: haproxy_vault_health.rc == 0
   retries: 10
   delay: 2
+  changed_when: false
