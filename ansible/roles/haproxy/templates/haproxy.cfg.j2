@@ -1,0 +1,37 @@
+# Managed by Ansible. Manual changes will be overwritten.
+global
+  log /dev/log local0
+  user haproxy
+  group haproxy
+  maxconn 2000
+
+defaults
+  log global
+  timeout connect 5s
+  timeout client 90s
+  timeout server 90s
+
+# Plain HTTP is only used to send people to HTTPS.
+frontend http
+  mode http
+  option httplog
+  bind :80
+  http-request redirect scheme https code 301
+
+# HTTPS is passed through untouched: Vault itself answers with its certificate.
+frontend https
+  mode tcp
+  option tcplog
+  bind :443
+  default_backend vault
+
+# Only the active Vault node answers the health check with 200, so all traffic
+# goes to it. Standby nodes answer 429 and are shown as DOWN, which is normal.
+backend vault
+  mode tcp
+  option httpchk GET /v1/sys/health
+  http-check expect status 200
+  default-server check check-ssl verify required ca-file /etc/haproxy/vault-ca.crt inter 2s fall 2 rise 1 on-marked-down shutdown-sessions
+{% for host in groups['vault'] %}
+  server {{ host }} {{ hostvars[host]['ansible_host'] }}:8200 verifyhost {{ hostvars[host]['vault_fqdn'] }}
+{% endfor %}

@@ -33,3 +33,13 @@
   ansible.builtin.dpkg_selections:
     name: vault
     selection: hold
+
+# Vault can't create this itself. Every node needs it, because any node can
+# become the active one and must then be able to write the audit log.
+- name: Create the audit log directory
+  ansible.builtin.file:
+    path: /var/log/vault
+    state: directory
+    owner: "{{ vault_user }}"
+    group: "{{ vault_group }}"
+    mode: "0750"

@@ -1,6 +1,7 @@
-# Installs HAProxy. Its configuration is still the package default.
+# Installs HAProxy and forwards HTTPS to the active Vault node.
+# Run site.yml first: this needs a working Vault cluster.
 #   ansible-playbook haproxy.yml
-- name: Install HAProxy
+- name: Install and configure HAProxy
   hosts: haproxy
   become: true
   roles:

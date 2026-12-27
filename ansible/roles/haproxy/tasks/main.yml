@@ -4,6 +4,21 @@
     update_cache: true
     cache_valid_time: 3600
 
+- name: Install the CA certificate, to check Vault's identity
+  ansible.builtin.copy:
+    src: "{{ inventory_dir }}/secrets/ca.crt"
+    dest: /etc/haproxy/vault-ca.crt
+    mode: "0644"
+  notify: Reload HAProxy
+
+- name: Write the HAProxy configuration
+  ansible.builtin.template:
+    src: haproxy.cfg.j2
+    dest: /etc/haproxy/haproxy.cfg
+    mode: "0644"
+    validate: haproxy -c -f %s
+  notify: Reload HAProxy
+
 # ufw is already on in Civo's Ubuntu image and only allows SSH.
 - name: Allow HTTP and HTTPS
   community.general.ufw:
@@ -19,3 +34,15 @@
     name: haproxy
     state: started
     enabled: true
+
+- name: Apply configuration changes now
+  ansible.builtin.meta: flush_handlers
+
+- name: Reach Vault through HAProxy, checking its certificate
+  ansible.builtin.uri:
+    url: https://127.0.0.1/v1/sys/health
+    ca_path: /etc/haproxy/vault-ca.crt
+  register: haproxy_vault_health
+  until: haproxy_vault_health.status == 200
+  retries: 10
+  delay: 2
